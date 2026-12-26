@@ -5,3 +5,4 @@
 #import "vnode.h"
 #import "sbx.h"
 #import "apfs.h"
+#import "TerminusBridge.h"

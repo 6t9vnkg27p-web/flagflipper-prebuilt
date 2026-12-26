@@ -5,10 +5,12 @@ can inspect the flags defined by iOS, see which ones have an override, and force
 an individual flag on or off without disturbing the rest of its domain.
 
 > [!IMPORTANT]
-> FlagFlipper follows DarkSword's supported range: **iOS/iPadOS 17.0–18.7.1**
-> and **26.0–26.0.1** on arm64e iPhones and iPads. A19/A19 Pro and M5 devices
-> are not supported. The app refuses to prepare access or write an override
-> outside that range.
+> FlagFlipper supports DarkSword's range (**iOS/iPadOS 17.0–18.7.1** and
+> **26.0–26.0.1** on arm64e iPhones and iPads, excluding A19/A19 Pro and M5
+> devices) and adds a Terminus path for **iOS 27.0–27.2.1** (24A/24B builds).
+> Terminus validates the running machine/build against its exact-build
+> kernelcache and bundled profiles, including a local `iPhone18,1` profile for
+> 24B119/24B156. Unsupported layouts fail closed before any kernel write.
 
 This is research software for a device you own and are authorized to test.
 Feature flags are private, undocumented, and sometimes unfinished.
@@ -34,6 +36,8 @@ Feature flags are private, undocumented, and sometimes unfinished.
 - Distinguishes inherited values from explicit on/off overrides.
 - Lets you **Force On**, **Force Off**, or **Use Default** for one flag at a
   time.
+- Lets you **Add Flag** to create an override for a domain/flag that is not
+  already in the catalog, with an initial Force On or Force Off value.
 - Preserves unrelated flags and metadata in the same plist.
 
 ## How it works
@@ -51,10 +55,17 @@ override that no longer appears in a system definition still shows up in the
 app, so it can be removed safely. No build-specific flag catalog is bundled;
 the list always comes from the installed OS.
 
-Tapping **Prepare Access** runs the vendored Lara access path, loads the offsets
-needed for this build, and escapes the app sandbox. If the offsets are not
-already available, FlagFlipper reads the running kernel cache and resolves them
-locally. The app must not be attached to a debugger during this step.
+Tapping **Prepare Access** selects the backend for the running OS. On iOS 17
+through 26, FlagFlipper runs the vendored Lara/DarkSword path, loads the
+offsets needed for this build, and escapes the app sandbox. If the offsets are
+not already available, FlagFlipper reads the running kernel cache and resolves
+them locally. On iOS 27, it initializes the vendored Terminus backend (including
+its exact-build kernelcache download, patchfinder, and KASLR resolver), asks
+Terminus to issue read-write sandbox extension tokens for `/` and
+`/private/var`, tears the kernel session down immediately, and consumes the
+tokens. Issued tokens are cached for the current boot so later launches do not
+run the kernel exploit again. The app must not be attached to a debugger during
+this step.
 
 ### Writing an override
 
@@ -78,7 +89,8 @@ offers **Repair Directory Ownership**.
 You will need:
 
 - an arm64e iPhone or iPad on iOS/iPadOS 17.0–18.7.1 or 26.0–26.0.1 (excluding
-  A19/A19 Pro and M5 devices);
+  A19/A19 Pro and M5 devices), or a supported 24A/24B Terminus target on
+  iOS/iPadOS 27.0–27.2.1;
 - a Mac with an Xcode version that supports iOS 18; and
 - an Apple development team, or another appropriate way to sign and install
   the app.
@@ -134,11 +146,33 @@ but the required offsets are not generally supported. For that reason
 FlagFlipper does not enable iOS 16.x. Lara also notes that results can vary on
 M-series iPads.
 
+### iOS 27 Terminus notes
+
+- Terminus only admits iOS 27.0–27.2.1 / 24A–24B builds and validates the exact
+  machine/build geometry against the downloaded kernelcache. Unlisted or
+  unrecognized layouts fail closed before any kernel write.
+- The ANE parser bug is fixed in iOS 27.3 beta 1, so iOS 27.3 and later are not
+  admitted.
+- The first preparation on a build may download its exact kernelcache from
+  Apple's firmware CDN and resolve KASLR, which can take a minute.
+- Sandbox access uses Terminus's zero-carrier sandbox-token path rather than
+  patching live sandbox records, and the Terminus KRW session is deinitialized
+  immediately afterwards. Tokens are cached per boot in the app's Documents
+  directory.
+- Changing a flag that requires directory ownership changes temporarily
+  reinitializes Terminus, brackets the APFS ownership operation with an
+  acknowledged bulk session where supported, and tears the session down again.
+  A same-boot marker left by an interrupted bulk session makes the next attempt
+  refuse until reboot.
+- The vendored Terminus sources, licenses, and local changes are documented in
+  `Vendor/Terminus/VENDORED.md`.
+
 ## Repository layout
 
 ```text
-App/                    SwiftUI app and guarded storage layer
-Vendor/Lara/            Pinned access sources, headers, and libraries
+App/                    SwiftUI app, guarded storage layer, and Terminus bridge
+Vendor/Lara/            Pinned DarkSword/Lara access sources, headers, libraries
+Vendor/Terminus/        Vendored Terminus KRW/KASLR backend and templates
 project.yml             XcodeGen project definition
 FlagFlipper.xcodeproj/  Generated Xcode project
 ```
@@ -153,3 +187,12 @@ The access components in `Vendor/Lara` come from
 `879e3fae0822776d1f75f91d9f2d1aee505f339e`. They are also distributed under
 the AGPL-3.0. See [`Vendor/Lara/README.md`](Vendor/Lara/README.md) for the local
 changes and checksums of the bundled libraries.
+
+The iOS 27 access components in `Vendor/Terminus` come from Terminus and the
+enhanced Terminus integration in
+[34306/FilzaJailed27](https://github.com/34306/FilzaJailed27) (patchfinder,
+dynamic profiles, MTE-aware handling, and zero-only sandbox tokens), licensed
+under GPL-3.0 with exceptions, together with its MIT-licensed
+`libgrabkernel2` and `partial` dependencies. See
+[`Vendor/Terminus/VENDORED.md`](Vendor/Terminus/VENDORED.md) and
+[`Vendor/Terminus/LICENSE.txt`](Vendor/Terminus/LICENSE.txt).

@@ -5,6 +5,7 @@ struct FlagFlipperView: View {
   @StateObject private var store = FlagStore()
   @State private var search = ""
   @State private var changedOnly = false
+  @State private var showingAddFlag = false
 
   private var visible: [FlagRecord] {
     store.records.filter { record in
@@ -46,7 +47,17 @@ struct FlagFlipperView: View {
     .navigationTitle("FlagFlipper")
     .searchable(text: $search, prompt: "Flag or domain")
     .toolbar {
-      Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() }
+      ToolbarItem(placement: .primaryAction) {
+        Button("Add Flag", systemImage: "plus") { showingAddFlag = true }
+          .disabled(!access.isReady || store.isBusy || store.needsOwnershipRepair)
+          .accessibilityLabel("Add custom flag")
+      }
+      ToolbarItem(placement: .primaryAction) {
+        Button("Refresh", systemImage: "arrow.clockwise") { store.refresh() }
+      }
+    }
+    .sheet(isPresented: $showingAddFlag) {
+      AddCustomFlagView(store: store)
     }
     .onAppear { store.refresh() }
     .onChange(of: access.isReady) { _, ready in if ready { store.refresh() } }
@@ -85,5 +96,78 @@ struct FlagFlipperView: View {
       .disabled(!access.isReady || store.isBusy || store.needsOwnershipRepair)
     }
     .padding(.vertical, 3)
+  }
+}
+
+private struct AddCustomFlagView: View {
+  @Environment(\.dismiss) private var dismiss
+  @ObservedObject var store: FlagStore
+  @ObservedObject private var access = AccessController.shared
+  @State private var domain = ""
+  @State private var name = ""
+  @State private var enabled = true
+  @State private var errorText: String?
+
+  private var trimmedDomain: String {
+    domain.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var trimmedName: String {
+    name.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var canAdd: Bool {
+    access.isReady && !store.isBusy && !store.needsOwnershipRepair
+      && !trimmedDomain.isEmpty && !trimmedName.isEmpty
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("Custom Flag") {
+          TextField("Domain (for example: Global)", text: $domain)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+          TextField("Flag name", text: $name)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+          Picker("Initial override", selection: $enabled) {
+            Text("Force On").tag(true)
+            Text("Force Off").tag(false)
+          }
+          .pickerStyle(.segmented)
+        }
+
+        Section {
+          Text("Writes an override entry to FeatureFlags/Domain/\(trimmedDomain.isEmpty ? "<domain>" : trimmedDomain).plist. The flag does not need an existing system definition.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          if let errorText {
+            Text(errorText)
+              .font(.caption)
+              .foregroundStyle(.red)
+          }
+        }
+      }
+      .navigationTitle("Add Custom Flag")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") { dismiss() }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Add") {
+            guard store.addCustomFlag(
+              domain: trimmedDomain, name: trimmedName, enabled: enabled
+            ) else {
+              errorText = store.message
+              return
+            }
+            dismiss()
+          }
+          .disabled(!canAdd)
+        }
+      }
+    }
   }
 }

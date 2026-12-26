@@ -91,25 +91,35 @@ enum FlagStorage {
     ]
     try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
       .write(to: receipt, options: .atomic)
-    guard path.withCString({ apfs_own($0, getuid(), original.st_gid) == 0 }) else {
+    guard path.withCString({ FFFileSetOwner($0, getuid(), original.st_gid) == 0 }) else {
       if let unchanged = try? requiredDirectory(path),
         unchanged.st_uid == original.st_uid, unchanged.st_gid == original.st_gid
       {
         try? fm.removeItem(at: receipt)
       }
-      throw FlagError("Could not temporarily own \(path)")
+      throw FlagError("Could not temporarily own \(path)\(ownerDetail())")
     }
     let result: Result<T, Error>
     do { result = .success(try work()) } catch { result = .failure(error) }
-    guard path.withCString({ apfs_own($0, original.st_uid, original.st_gid) == 0 }),
+    guard path.withCString({ FFFileSetOwner($0, original.st_uid, original.st_gid) == 0 }),
       let restored = try? requiredDirectory(path),
       restored.st_uid == original.st_uid, restored.st_gid == original.st_gid
-    else { throw FlagError("Could not restore owner of \(path); receipt retained") }
+    else { throw FlagError("Could not restore owner of \(path); receipt retained\(ownerDetail())") }
     try fm.removeItem(at: receipt)
     return try result.get()
   }
 
+  private static func ownerDetail() -> String {
+    guard DeviceGate.usesTerminus else { return "" }
+    let detail = FFTerminusLastError()
+    return detail.isEmpty ? "" : " (\(detail))"
+  }
+
   static func repairOwnership() throws {
+    guard FFTerminusWriteSessionBegin() == 0 else {
+      throw FlagError("Could not start kernel write session: \(FFTerminusLastError())")
+    }
+    defer { _ = FFTerminusWriteSessionEnd() }
     for path in directories {
       let receipt = try receipt(for: path)
       guard fm.fileExists(atPath: receipt.path) else { continue }
@@ -120,10 +130,10 @@ enum FlagStorage {
         let gid = values["gid"]?.uint32Value
       else { throw FlagError("Invalid ownership receipt for \(path)") }
       _ = try requiredDirectory(path)
-      guard path.withCString({ apfs_own($0, uid, gid) == 0 }),
+      guard path.withCString({ FFFileSetOwner($0, uid, gid) == 0 }),
         let restored = try? requiredDirectory(path),
         restored.st_uid == uid, restored.st_gid == gid
-      else { throw FlagError("Could not repair owner of \(path)") }
+      else { throw FlagError("Could not repair owner of \(path)\(ownerDetail())") }
       try fm.removeItem(at: receipt)
     }
   }
@@ -140,9 +150,9 @@ enum FlagStorage {
         try fm.createDirectory(
           atPath: path, withIntermediateDirectories: false,
           attributes: [.posixPermissions: 0o755])
-        guard path.withCString({ apfs_own($0, parentInfo.st_uid, parentInfo.st_gid) == 0 }) else {
+        guard path.withCString({ FFFileSetOwner($0, parentInfo.st_uid, parentInfo.st_gid) == 0 }) else {
           try? fm.removeItem(atPath: path)
-          throw FlagError("Could not set owner of new directory \(path)")
+          throw FlagError("Could not set owner of new directory \(path)\(ownerDetail())")
         }
       }
     }
@@ -179,6 +189,10 @@ enum FlagStorage {
     let staged = try PropertyListSerialization.data(
       fromPropertyList: dictionary, format: .binary, options: 0)
     if staged == current { return }
+    guard FFTerminusWriteSessionBegin() == 0 else {
+      throw FlagError("Could not start kernel write session: \(FFTerminusLastError())")
+    }
+    defer { _ = FFTerminusWriteSessionEnd() }
     try ensureDirectories()
     let owner = try info(target, directory: false) ?? requiredDirectory(domainDirectory)
     let mode: mode_t = current == nil ? 0o644 : (owner.st_mode & 0o777)
@@ -208,8 +222,8 @@ enum FlagStorage {
         throw FlagError("Could not finish staging file: errno \(errno)")
       }
       guard close(fd) == 0 else { throw FlagError("Could not close staging file") }
-      guard temporary.withCString({ apfs_own($0, owner.st_uid, owner.st_gid) == 0 }) else {
-        throw FlagError("Could not preserve override file ownership")
+      guard temporary.withCString({ FFFileSetOwner($0, owner.st_uid, owner.st_gid) == 0 }) else {
+        throw FlagError("Could not preserve override file ownership\(ownerDetail())")
       }
       guard temporary.withCString({ source in target.withCString { rename(source, $0) } }) == 0
       else { throw FlagError("Could not replace override file: errno \(errno)") }

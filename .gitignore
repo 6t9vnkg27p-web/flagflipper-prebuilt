@@ -13,3 +13,6 @@ xcuserdata/
 # Local signing material
 *.mobileprovision
 *.p12
+
+# Build artifacts
+*.ipa

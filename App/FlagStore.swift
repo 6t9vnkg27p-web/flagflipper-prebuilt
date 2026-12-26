@@ -64,34 +64,99 @@ final class FlagStore: ObservableObject {
 
   func set(_ id: FlagID, enabled: Bool?) {
     guard !isBusy else { return }
+    guard AccessController.shared.isReady else {
+      message = "Prepare access first"
+      return
+    }
+    guard records.contains(where: { $0.key == id }) else {
+      message = "Flag is not in the current catalog"
+      return
+    }
+    let expected = snapshots[id.domain]?.data
+    let domain = id.domain
+    let name = id.name
     isBusy = true
-    defer { isBusy = false }
-    do {
-      guard AccessController.shared.isReady else { throw FlagError("Prepare access first") }
-      guard records.contains(where: { $0.key == id }) else {
-        throw FlagError("Flag is not in the current catalog")
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let result = Result { try FlagStorage.update(id, expected: expected, enabled: enabled) }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.isBusy = false
+        self.refresh()
+        switch result {
+        case .success:
+          self.message = "\(domain)/\(name): \(enabled.map { $0 ? "forced on" : "forced off" } ?? "using default")."
+        case .failure(let error):
+          self.message = "Change failed: \(error.localizedDescription)"
+        }
       }
-      try FlagStorage.update(id, expected: snapshots[id.domain]?.data, enabled: enabled)
-      refresh()
-      message = "\(id.domain)/\(id.name): \(enabled.map { $0 ? "forced on" : "forced off" } ?? "using default")."
-    } catch {
-      refresh()
-      message = "Change failed: \(error.localizedDescription)"
     }
   }
 
+  @discardableResult
+  func addCustomFlag(domain: String, name: String, enabled: Bool) -> Bool {
+    guard !isBusy else { return false }
+    guard AccessController.shared.isReady else {
+      message = "Prepare access before adding a custom flag."
+      return false
+    }
+    guard !FlagStorage.hasOwnershipReceipts else {
+      message = "Repair directory ownership before adding a custom flag."
+      return false
+    }
+    guard FlagCatalog.validComponent(domain) else {
+      message = "Invalid domain. Use letters, digits, '.', '-', or '_' (max 200 characters)."
+      return false
+    }
+    guard FlagCatalog.validFlagName(name) else {
+      message = "Invalid flag name (max 512 characters, no control characters)."
+      return false
+    }
+    let id = FlagID(domain: domain, name: name)
+    guard !records.contains(where: { $0.key == id }) else {
+      message = "\(domain)/\(name) is already in the list."
+      return false
+    }
+    let expected = snapshots[domain]?.data
+    isBusy = true
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let result = Result {
+        try FlagStorage.update(id, expected: expected, enabled: enabled)
+      }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.isBusy = false
+        self.refresh()
+        switch result {
+        case .success:
+          self.message = "Custom flag \(domain)/\(name): \(enabled ? "forced on" : "forced off")."
+        case .failure(let error):
+          self.message = "Add failed: \(error.localizedDescription)"
+        }
+      }
+    }
+    return true
+  }
+
   func repairOwnership() {
+    guard !isBusy else { return }
     guard AccessController.shared.isReady else {
       message = "Prepare access before repairing ownership."
       return
     }
-    do {
-      try FlagStorage.repairOwnership()
-      refresh()
-      message = "Directory ownership restored."
-    } catch {
-      refresh()
-      message = "Ownership repair failed: \(error.localizedDescription)"
+    isBusy = true
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let result = Result { try FlagStorage.repairOwnership() }
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.isBusy = false
+        self.refresh()
+        switch result {
+        case .success:
+          self.message = "Directory ownership restored."
+        case .failure(let error):
+          self.message = "Ownership repair failed: \(error.localizedDescription)"
+        }
+      }
     }
   }
 }
