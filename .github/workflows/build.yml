@@ -1,0 +1,37 @@
+name: Build FlagFlipper IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build unsigned archive
+        run: |
+          xcodebuild archive \
+            -project FlagFlipper.xcodeproj \
+            -scheme FlagFlipper \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/FlagFlipper.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -r build/FlagFlipper.xcarchive/Products/Applications/FlagFlipper.app build/Payload/
+          cd build && zip -r FlagFlipper.ipa Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlagFlipper-ipa
+          path: build/FlagFlipper.ipa
